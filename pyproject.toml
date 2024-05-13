@@ -8,12 +8,12 @@ build-backend = "setuptools.build_meta"
 
 
 [project]
-name = "sgn"
-version = "0.0.2"
+name = "stillsuit"
+version = "0.0.1"
 authors = [
   { name="Chad Hanna", email="crh184@psu.edu" },
 ]
-description = "Streaming Graph Navigator. A framework to help navigate buffers through a graph. The buffers must flow."
+description = "A place to store all that is precious."
 readme = "README.md"
 requires-python = ">=3.9"
 classifiers = [
@@ -23,5 +23,5 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://git.ligo.org/greg/sgn"
-Issues = "https://git.ligo.org/greg/sgn/issues"
+Homepage = "https://git.ligo.org/greg/stillsuit"
+Issues = "https://git.ligo.org/greg/stillsuit/issues"
