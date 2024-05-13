@@ -12,9 +12,9 @@
 #   ---------       -------
 #      ^      \\       |
 #      |       \\      V
-#   ------     -------------
-#  | data |   | trigger map |
-#   ------     -------------
+#   ------     ===============
+#  | data |   || trigger map || This table is automatically generated
+#   ------     ===============
 # 
 # Supported types (https://www.sqlite.org/datatype3.html)
 #
@@ -24,7 +24,9 @@
 #   TEXT. The value is a text string, stored using the database encoding (UTF-8, UTF-16BE or UTF-16LE).
 #   BLOB. The value is a blob of data, stored exactly as it was input.
 #
-#   Reserved column names: "__filter_id", "__trigger_id", "__trigger_map_id", "__simulation_id", "__event_id" "__data_id"
+#   Reserved column names start with "__", e.g.,  "__filter_id",
+#   "__trigger_id", "__trigger_map_id", "__simulation_id", "__event_id"
+#   "__data_id"
 #
 
 filter:

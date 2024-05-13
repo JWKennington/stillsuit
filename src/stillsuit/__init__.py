@@ -74,7 +74,8 @@ class StillSuit:
 
     def __post_init__(self):
         self.db, self.schema = self.connect(self.config, self.dbname)
-        self.cursor = self.db.cursor()
+        self.db.row_factory = sqlite3.Row
+        self.default_cursor = self.db.cursor()
  
     def __enter__(self):
         return self
@@ -85,15 +86,17 @@ class StillSuit:
     def flush(self):
         self.db.commit()
 
-    def __insert_dict(self, t, d):
+    def __insert_dict(self, t, d, cursor = None):
+        cursor = cursor or self.default_cursor
         sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d), ",".join(["?"] * len(d)))
-        self.cursor.execute(sql, tuple(d.values()))
-        return self.cursor
+        cursor.execute(sql, tuple(d.values()))
+        return cursor
 
-    def insert_static(self, d):
+    def insert_static(self, d, cursor = None):
+        cursor = cursor or self.default_cursor
         # FIXME do any sort of sanity checking
         for t, td in d.items():
-            self.__insert_dict(t, td)
+            self.__insert_dict(t, td, cursor)
             
 
     def insert_event(self, d):
@@ -116,6 +119,19 @@ class StillSuit:
             d['trigger'][n]["__data_id"] = self.__insert_dict("data", r).lastrowid
             self.__insert_dict("trigger_map", {"__event_id":event_id, "__trigger_id": self.__insert_dict("trigger", d['trigger'][n]).lastrowid})
             
+    def get_events(self):
+        cursor1 = self.db.cursor()
+        cursor2 = self.db.cursor()
+        cursor3 = self.db.cursor()
+        cursor4 = self.db.cursor()
+        for row in cursor1.execute("SELECT * FROM event;"):
+            out = {"event": dict(row)}
+            out['simulation'] = dict(cursor2.execute("SELECT * FROM simulation WHERE __simulation_id == ?", (out['event']['__simulation_id'],)).fetchone())
+            out['trigger'] = [dict(x) for x in cursor3.execute("SELECT * FROM trigger JOIN trigger_map ON trigger.__trigger_id == trigger_map.__trigger_id WHERE trigger_map.__event_id == ?", (out['event']['__event_id'],))]
+            out['data'] = [
+                 dict(
+                      cursor4.execute("SELECT data.* FROM data JOIN trigger ON trigger.__data_id == data.__data_id WHERE trigger.__trigger_id == ?", (t['__trigger_id'],)).fetchone()) for t in out['trigger']]
+            yield out
 
     @classmethod
     def db_schema(cls, db):
