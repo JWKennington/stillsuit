@@ -7,11 +7,61 @@ import os
 @dataclass
 class StillSuit:
     """
+    This class provides an interface to an sqlite database that facilitates the
+    storage of gravitational wave results.  It defines methods that are largely
+    agnostic about e.g., column names, but some tables must exist and some
+    relationships must exist.  
+
+       These tables will be related in the following way
+      
+        --------     ------------
+       | filter |   | simulation |
+        --------     ------------
+            |              |         static tables (defined up front)
+      ------------------------------------------------------------------------------------------------------
+            |              |         dynamic tables (appended to as analysis progresses)
+            v              v
+        ---------       -------
+       | trigger |     | event |
+        ---------       -------
+           ^      \\       |
+           |       \\      V
+        ------     ===============
+       | data |   || trigger map || This table is automatically generated
+        ------     ===============
+
+    Users define their own column names in a yaml file called "config" that will be
+    provided to this class to initialize it. It is required always since it also
+    defines schema validation.  
+
+    When starting an analysis from scratch, it is expected that the user will
+    first insert some static data in the filter table (e.g., a table defining CBC
+    template parameters or burst template parameters) and a simulation table
+    (optional) if injections were performed which holds parameters about a
+    simulated signal put into the data. 
+
+    As an analysis progresses, it is expected that events are inserted one by
+    one. Events are actually a relationship between three tables 1) a trigger table
+    holding measured parameters of one GW detector search; 2) an event table which
+    holds data corresponding to the gravitational wave event defined a the
+    collection of one or more triggers and 3) a data table which is 1:1 with the
+    trigger table but defines data specific information.  It could be e.g., a time
+    depended estimate of data quality and/or detector sensitivity.  A fourth table
+    called "trigger_map" will be automatically made by this class to define the
+    relationships.
 
     NOTE: according to documentation:
     https://www.sqlite.org/lang_createtable.html#rowid, the primary keys defined in
     the schema all follow the convention that they will be an alias for the built
     in rowid.
+
+    Parameters:
+    ===========
+
+    config: dict
+        A dictionary (just the output of yaml.load) defining the custom user schema
+    dbname: str
+        The database name. If it exists it will be loaded, if not it will be created.  Default ":memory:"
     """
 
     config: dict = None
@@ -73,6 +123,9 @@ class StillSuit:
     
 
     def __post_init__(self):
+        """
+        Setup the database, row factory and schema
+        """
         self.db, self.schema = self.connect(self.config, self.dbname)
         self.db.row_factory = sqlite3.Row
         self.default_cursor = self.db.cursor()
@@ -81,9 +134,15 @@ class StillSuit:
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
+        """
+        Make sure the DB is committed if exiting
+        """
         self.flush()
 
     def flush(self):
+        """
+        Commit the DB results. This will generally only be done if asked. An exception is when the initial structure is set up for a new db
+        """
         self.db.commit()
 
     def __insert_dict(self, t, d, cursor = None):
@@ -93,6 +152,12 @@ class StillSuit:
         return cursor
 
     def insert_static(self, d, cursor = None):
+        """
+        This is a method to insert list of dictionarys of static data, e.g.,
+
+        d = [{"filter":{"col1":<value1>,...}}, {"filter":{"col1":<value2>,...}}]
+        """
+
         cursor = cursor or self.default_cursor
         # FIXME do any sort of sanity checking
         for t, td in d.items():
@@ -120,6 +185,9 @@ class StillSuit:
             self.__insert_dict("trigger_map", {"__event_id":event_id, "__trigger_id": self.__insert_dict("trigger", d['trigger'][n]).lastrowid})
             
     def get_events(self):
+        """
+        A generator to return a dictionary of all the information about an event
+        """
         cursor1 = self.db.cursor()
         cursor2 = self.db.cursor()
         cursor3 = self.db.cursor()
@@ -135,10 +203,23 @@ class StillSuit:
 
     @classmethod
     def db_schema(cls, db):
+        """
+        Return the current schema in the database
+        """
         return {n:s  for n, s in db.cursor().execute("SELECT name, sql FROM sqlite_master WHERE type='table';")}
 
     @classmethod
     def load_schema_from_config(cls, config):
+        """
+        Load the user schema from a config file, then
+
+        1) Validate that the required tables are present
+        2) Add a new "trigger_map" table.  
+        3) Merge the BASE SCHEMA (class defined special column names and relationships) into the user schema
+
+        return the merged schema.
+
+        """
         with open(config) as f:
             user_schema = yaml.safe_load(f)
         assert not (cls.REQUIRED_TABLES - set(user_schema))
@@ -154,6 +235,12 @@ class StillSuit:
 
     @classmethod
     def connect(cls, config, dbname):
+        """
+	This class method allows a user to connect to an sqlite database.  In
+        some ways, it is similar to the sqlite3.connect() function, but it adds schema
+        validation and initializes an empty database.  It also returns the schema
+        dictionary that was applied to the DB.
+        """
         def init_tables(__schema, __db):
             def column(c):
                 return "%s %s %s" % (

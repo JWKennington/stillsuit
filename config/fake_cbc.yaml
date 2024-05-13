@@ -1,0 +1,42 @@
+# Supported types (https://www.sqlite.org/datatype3.html)
+#
+#   NULL. The value is a NULL value.
+#   INTEGER. The value is a signed integer, stored in 0, 1, 2, 3, 4, 6, or 8 bytes depending on the magnitude of the value.
+#   REAL. The value is a floating point value, stored as an 8-byte IEEE floating point number.
+#   TEXT. The value is a text string, stored using the database encoding (UTF-8, UTF-16BE or UTF-16LE).
+#   BLOB. The value is a blob of data, stored exactly as it was input.
+#
+#   Reserved column names start with "__", e.g.,  "__filter_id",
+#   "__trigger_id", "__trigger_map_id", "__simulation_id", "__event_id"
+#   "__data_id"
+#
+
+filter:
+  columns:
+    - {name: "mass1", type: REAL}
+    - {name: "mass2", type: REAL}
+    - {name: "chi", type: REAL, default: 0.0}
+    - {name: "approximant", type: TEXT}
+
+simulation:
+  columns:
+    - {name: "ra", type: REAL}
+    - {name: "dec", type: REAL}
+
+data:
+  columns:
+    - {name: "ifo", type: TEXT}
+    - {name: "horizon", type: REAL}
+    - {name: "noise_power", type: REAL}
+
+trigger:
+  columns:
+    - {name: "snr", type: REAL}
+    - {name: "phase", type: REAL}
+    - {name: "time", type: INTEGER}
+
+
+event:
+  columns:
+    - {name: "likelihood", type: REAL, default: 0.0}
+    - {name: "far", type: REAL}
