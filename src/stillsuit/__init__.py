@@ -6,13 +6,29 @@ import os
 
 @dataclass
 class StillSuit:
+    """
+
+    NOTE: according to documentation:
+    https://www.sqlite.org/lang_createtable.html#rowid, the primary keys defined in
+    the schema all follow the convention that they will be an alias for the built
+    in rowid.
+    """
+
     config: dict = None
     dbname: str = ":memory:"
+
 
     BASE_SCHEMA = {
       "filter": {
         "columns": [
           {"name":"__filter_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
+        ],
+        "relationships": [],
+        "static": True
+      },
+      "simulation": {
+        "columns": [
+          {"name":"__simulation_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
         ],
         "relationships": [],
         "static": True
@@ -33,13 +49,6 @@ class StillSuit:
         "relationships": [{"filter":"__filter_id"}, {"data":"__data_id"}],
         "static": False
       },
-      "simulation": {
-        "columns": [
-          {"name":"__simulation_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
-        ],
-        "relationships": [],
-        "static": True
-      },
       "event": {
         "columns": [
           {"name":"__event_id", "type":"INTEGER", "constraints": "PRIMARY KEY"},
@@ -59,28 +68,54 @@ class StillSuit:
       },
     }
 
+    REQUIRED_TABLES = set(BASE_SCHEMA) - set(("trigger_map",))
     STATIC_SCHEMA = {k:v for k, v in BASE_SCHEMA.items() if v['static']}
     
 
     def __post_init__(self):
         self.db, self.schema = self.connect(self.config, self.dbname)
-
+        self.cursor = self.db.cursor()
+ 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
+        self.flush()
+
+    def flush(self):
         self.db.commit()
+
+    def __insert_dict(self, t, d):
+        sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d), ",".join(["?"] * len(d)))
+        self.cursor.execute(sql, tuple(d.values()))
+        return self.cursor
 
     def insert_static(self, d):
         # FIXME do any sort of sanity checking
-        for t in d:
-            sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d[t]), ",".join(["?"] * len(d[t])))
-            self.db.cursor().execute(sql, tuple(d[t].values()))
+        for t, td in d.items():
+            self.__insert_dict(t, td)
             
 
-    def insert(self, d):
-        assert not (set(self.BASE_SCHEMA) - set(d))
-         
+    def insert_event(self, d):
+        """
+        Required format
+        {"data": [{...}, ...],
+         "trigger": [{...}, ...],
+         "event": {...}
+        }
+
+        Furthermore, data and trigger must have the same length and be 1:1.
+
+	NOTE: this method modifies the trigger and event dictionaries to add
+        references to internal keys.  If you don't want that behavior save a copy
+        before you insert or otherwise deal with it.
+        """
+        assert not (set(d) - set(("data", "trigger", "event")))
+        event_id = self.__insert_dict("event", d["event"]).lastrowid
+        for n,r in enumerate(d["data"]):
+            d['trigger'][n]["__data_id"] = self.__insert_dict("data", r).lastrowid
+            self.__insert_dict("trigger_map", {"__event_id":event_id, "__trigger_id": self.__insert_dict("trigger", d['trigger'][n]).lastrowid})
+            
 
     @classmethod
     def db_schema(cls, db):
@@ -90,11 +125,12 @@ class StillSuit:
     def load_schema_from_config(cls, config):
         with open(config) as f:
             user_schema = yaml.safe_load(f)
-        base_tables = cls.BASE_SCHEMA
-        assert not (set(base_tables) - set(user_schema))
-        for t in base_tables:
-            user_schema[t]['columns'] += base_tables[t]['columns']
-            user_schema[t].setdefault('relationships',[]).extend(base_tables[t]['relationships'])
+        assert not (cls.REQUIRED_TABLES - set(user_schema))
+        # put in a trigger_map table which is required but should not be provided by the user.
+        user_schema["trigger_map"] = {"columns":[]}
+        for t in cls.BASE_SCHEMA:
+            user_schema[t]['columns'] += cls.BASE_SCHEMA[t]['columns']
+            user_schema[t].setdefault('relationships',[]).extend(cls.BASE_SCHEMA[t]['relationships'])
             for c in user_schema[t]['columns']:
                 if "constraints" not in c:
                     c["constraints"] = ""

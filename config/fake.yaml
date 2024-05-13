@@ -34,6 +34,11 @@ filter:
     - {name: "ff3", type: TEXT}
     - {name: "ff4", type: REAL, default: 0.0}
 
+simulation:
+  columns:
+    - {name: "fs1", type: TEXT}
+    - {name: "fs2", type: REAL}
+
 data:
   columns:
     - {name: "fd1", type: TEXT}
@@ -45,18 +50,13 @@ trigger:
     - {name: "ft2", type: REAL}
     - {name: "ft3", type: INTEGER}
 
-simulation:
-  columns:
-    - {name: "fs1", type: TEXT}
-    - {name: "fs2", type: REAL}
-
 
 event:
   columns:
     - {name: "fe1", type: REAL, default: 0.0}
     - {name: "fe2", type: REAL}
 
-trigger_map:
-  columns: []
+#trigger_map:
+#  columns: []
 
 
