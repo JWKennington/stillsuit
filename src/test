@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+import stillsuit
+import random
+
+def fake_value(c):
+    if c['type'] == "REAL":
+        return random.random()
+    if c['type'] == "TEXT":
+        return "blah"
+    if c['type'] == "INTEGER":
+        return random.randint(0,10)
+
+def fake_row(table):
+    return {c['name']: fake_value(c) for c in table['columns'] if c['constraints'] != "PRIMARY KEY"}
+
+
+with stillsuit.StillSuit(config = "../config/fake.yaml", dbname = "blah.sqlite3") as out:
+    for n in range(10000):
+       out.insert_static({"simulation": fake_row(out.schema['simulation']), "filter": fake_row(out.schema['filter'])})
+
+
