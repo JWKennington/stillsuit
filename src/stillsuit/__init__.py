@@ -2,6 +2,7 @@ from dataclasses import dataclass
 import sqlite3
 import yaml
 import os
+import numpy as np
 
 
 @dataclass
@@ -76,13 +77,13 @@ class StillSuit:
         "relationships": [],
         "static": True
       },
-      "simulation": {
-        "columns": [
-          {"name":"__simulation_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
-        ],
-        "relationships": [],
-        "static": True
-      },
+      #"simulation": {
+      #  "columns": [
+      #    {"name":"__simulation_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
+      #  ],
+      #  "relationships": [],
+      #  "static": True
+      #},
       "data": {
         "columns": [
           {"name":"__data_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
@@ -93,7 +94,7 @@ class StillSuit:
       "trigger": {
         "columns": [
           {"name":"__trigger_id", "type":"INTEGER", "constraints": "PRIMARY KEY"},
-          {"name":"__filter_id", "type":"INTEGER", "constraints": ""},
+          #{"name":"__filter_id", "type":"INTEGER", "constraints": ""},
           {"name":"__data_id", "type":"INTEGER", "constraints": ""},
         ],
         "relationships": [{"filter":"__filter_id"}, {"data":"__data_id"}],
@@ -102,9 +103,10 @@ class StillSuit:
       "event": {
         "columns": [
           {"name":"__event_id", "type":"INTEGER", "constraints": "PRIMARY KEY"},
-          {"name":"__simulation_id", "type":"INTEGER", "constraints": ""},
+          #{"name":"__simulation_id", "type":"INTEGER", "constraints": ""},
         ],
-        "relationships": [{"simulation":"__simulation_id"},],
+        #"relationships": [{"simulation":"__simulation_id"},],
+        "relationships": [],
         "static": False
       },
       "trigger_map": {
@@ -129,6 +131,7 @@ class StillSuit:
         self.db, self.schema = self.connect(self.config, self.dbname)
         self.db.row_factory = sqlite3.Row
         self.default_cursor = self.db.cursor()
+        sqlite3.register_adapter(np.int64, lambda val: int(val))
  
     def __enter__(self):
         return self
@@ -145,10 +148,28 @@ class StillSuit:
         """
         self.db.commit()
 
-    def __insert_dict(self, t, d, cursor = None):
+    def to_file(self, filename: str):
+        """
+        Save in-memory database to file
+        """
+        self.db.execute(f"vacuum main into '{filename}'")
+
+    def __insert_dict(self, t, d, cursor = None, extra=None):
         cursor = cursor or self.default_cursor
-        sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d), ",".join(["?"] * len(d)))
-        cursor.execute(sql, tuple(d.values()))
+        if isinstance(d, dict):
+            if extra is not None:
+                sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(tuple(d.keys())+tuple(extra)), ",".join(["?"] * (len(d)+len(extra))))
+                cursor.execute(sql, tuple(d.values()) + tuple(extra.values()))
+            else:
+                sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d), ",".join(["?"] * len(d)))
+                cursor.execute(sql, tuple(d.values()))
+        else:
+            if extra is not None:
+                sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d.dtype.names+tuple(extra)), ",".join(["?"] * (len(d.dtype.names)+len(extra.values()))))
+                cursor.execute(sql, tuple(d) + tuple(extra.values()))
+            else:
+                sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d.dtype.names), ",".join(["?"] * len(d.dtype.names)))
+                cursor.execute(sql, d )
         return cursor
 
     def insert_static(self, d, cursor = None):
@@ -181,8 +202,9 @@ class StillSuit:
         assert not (set(d) - set(("data", "trigger", "event")))
         event_id = self.__insert_dict("event", d["event"]).lastrowid
         for n,r in enumerate(d["data"]):
-            d['trigger'][n]["__data_id"] = self.__insert_dict("data", r).lastrowid
-            self.__insert_dict("trigger_map", {"__event_id":event_id, "__trigger_id": self.__insert_dict("trigger", d['trigger'][n]).lastrowid})
+            data_id=self.__insert_dict("data", r).lastrowid
+            trigger_id = self.__insert_dict("trigger", d['trigger'][n], extra={"__data_id": data_id}).lastrowid
+            self.__insert_dict("trigger_map", {"__event_id":event_id, "__trigger_id": trigger_id})
             
     def get_events(self):
         """
@@ -194,7 +216,7 @@ class StillSuit:
         cursor4 = self.db.cursor()
         for row in cursor1.execute("SELECT * FROM event;"):
             out = {"event": dict(row)}
-            out['simulation'] = dict(cursor2.execute("SELECT * FROM simulation WHERE __simulation_id == ?", (out['event']['__simulation_id'],)).fetchone())
+            #out['simulation'] = dict(cursor2.execute("SELECT * FROM simulation WHERE __simulation_id == ?", (out['event']['__simulation_id'],)).fetchone())
             out['trigger'] = [dict(x) for x in cursor3.execute("SELECT * FROM trigger JOIN trigger_map ON trigger.__trigger_id == trigger_map.__trigger_id WHERE trigger_map.__event_id == ?", (out['event']['__event_id'],))]
             out['data'] = [
                  dict(
