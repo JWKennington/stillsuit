@@ -157,19 +157,20 @@ class StillSuit:
     def __insert_dict(self, t, d, cursor = None, extra=None):
         cursor = cursor or self.default_cursor
         if isinstance(d, dict):
-            if extra is not None:
-                sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(tuple(d.keys())+tuple(extra)), ",".join(["?"] * (len(d)+len(extra))))
-                cursor.execute(sql, tuple(d.values()) + tuple(extra.values()))
-            else:
-                sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d), ",".join(["?"] * len(d)))
-                cursor.execute(sql, tuple(d.values()))
+            # dictionaries
+            columns = tuple(d.keys())
+            values = tuple(d.values())
         else:
-            if extra is not None:
-                sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d.dtype.names+tuple(extra)), ",".join(["?"] * (len(d.dtype.names)+len(extra.values()))))
-                cursor.execute(sql, tuple(d) + tuple(extra.values()))
-            else:
-                sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d.dtype.names), ",".join(["?"] * len(d.dtype.names)))
-                cursor.execute(sql, d )
+            # numpy custom dtypes
+            columns = d.dtype.names
+            values = tuple(d)
+
+        if extra is not None:
+            columns += tuple(extra)
+            values += tuple(extra.values())
+
+        sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(columns), ",".join(["?"] * (len(columns))))
+        cursor.execute(sql, values)
         return cursor
 
     def insert_static(self, d, cursor = None):
