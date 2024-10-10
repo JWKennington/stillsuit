@@ -13,30 +13,58 @@
 
 filter:
   columns:
+    - {name: "__filter_id", type: INTEGER, constraints: PRIMARY KEY}
+    - {name: "time", type: INTEGER}
     - {name: "mass1", type: REAL}
     - {name: "mass2", type: REAL}
     - {name: "chi", type: REAL, default: 0.0}
-    - {name: "approximant", type: TEXT}
+    - {name: "approximant", type: TEXT, size: 32}
+  relationships: []
+  static: True
 
-simulation:
-  columns:
-    - {name: "ra", type: REAL}
-    - {name: "dec", type: REAL}
+      #simulation:
+      #columns:
+      #- {name: "time", type: INTEGER}
+      #- {name: "ra", type: REAL}
+      #- {name: "dec", type: REAL}
+      #- {name: "__simulation_id", type: INTEGER}
 
 data:
   columns:
-    - {name: "ifo", type: TEXT}
+    - {name: "__data_id", type: INTEGER, constraints: PRIMARY KEY}
+    - {name: "time", type: INTEGER}
+    - {name: "ifo", type: TEXT, size: 2}
     - {name: "horizon", type: REAL}
-    - {name: "noise_power", type: REAL}
+  relationships: []
+  static: False
 
 trigger:
   columns:
-    - {name: "snr", type: REAL}
-    - {name: "phase", type: REAL}
+    - {name: "__trigger_id", type: INTEGER, constraints: PRIMARY KEY}
+    - {name: "__data_id", type: INTEGER}
+    - {name: "__filter_id", type: INTEGER}
     - {name: "time", type: INTEGER}
-
+    - {name: "snr", type: REAL}
+    - {name: "chisq", type: REAL}
+    - {name: "phase", type: REAL}
+  relationships: [{"filter": "__filter_id", "data": "__data_id"}]
+  static: False
 
 event:
   columns:
+    - {name: "__event_id", type: INTEGER, constraints: PRIMARY KEY}
+    - {name: "__simulation_id", type: INTEGER}
+    - {name: "time", type: INTEGER}
+    - {name: "network_snr", type: REAL}
     - {name: "likelihood", type: REAL, default: 0.0}
     - {name: "far", type: REAL}
+  relationships: []
+  static: False
+
+trigger_map:
+  columns:
+    - {name: "__trigger_map_id", type: INTEGER, constraints: PRIMARY KEY}
+    - {name: "__event_id", type: INTEGER}
+    - {name: "__trigger_id", type: INTEGER}
+  relationships: [{"event": "__event_id", "trigger": "__trigger_id"}]
+  static: False
