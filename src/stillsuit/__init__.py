@@ -2,6 +2,7 @@ from dataclasses import dataclass
 import sqlite3
 import yaml
 import os
+import numpy as np
 
 
 @dataclass
@@ -10,10 +11,10 @@ class StillSuit:
     This class provides an interface to an sqlite database that facilitates the
     storage of gravitational wave results.  It defines methods that are largely
     agnostic about e.g., column names, but some tables must exist and some
-    relationships must exist.  
+    relationships must exist.
 
        These tables will be related in the following way
-      
+
         --------     ------------
        | filter |   | simulation |
         --------     ------------
@@ -32,13 +33,13 @@ class StillSuit:
 
     Users define their own column names in a yaml file called "config" that will be
     provided to this class to initialize it. It is required always since it also
-    defines schema validation.  
+    defines schema validation.
 
     When starting an analysis from scratch, it is expected that the user will
     first insert some static data in the filter table (e.g., a table defining CBC
     template parameters or burst template parameters) and a simulation table
     (optional) if injections were performed which holds parameters about a
-    simulated signal put into the data. 
+    simulated signal put into the data.
 
     As an analysis progresses, it is expected that events are inserted one by
     one. Events are actually a relationship between three tables 1) a trigger table
@@ -67,60 +68,7 @@ class StillSuit:
     config: dict = None
     dbname: str = ":memory:"
 
-
-    BASE_SCHEMA = {
-      "filter": {
-        "columns": [
-          {"name":"__filter_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
-        ],
-        "relationships": [],
-        "static": True
-      },
-      "simulation": {
-        "columns": [
-          {"name":"__simulation_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
-        ],
-        "relationships": [],
-        "static": True
-      },
-      "data": {
-        "columns": [
-          {"name":"__data_id", "type":"INTEGER", "constraints": "PRIMARY KEY"}
-        ],
-        "relationships": [],
-        "static": False
-      },
-      "trigger": {
-        "columns": [
-          {"name":"__trigger_id", "type":"INTEGER", "constraints": "PRIMARY KEY"},
-          {"name":"__filter_id", "type":"INTEGER", "constraints": ""},
-          {"name":"__data_id", "type":"INTEGER", "constraints": ""},
-        ],
-        "relationships": [{"filter":"__filter_id"}, {"data":"__data_id"}],
-        "static": False
-      },
-      "event": {
-        "columns": [
-          {"name":"__event_id", "type":"INTEGER", "constraints": "PRIMARY KEY"},
-          {"name":"__simulation_id", "type":"INTEGER", "constraints": ""},
-        ],
-        "relationships": [{"simulation":"__simulation_id"},],
-        "static": False
-      },
-      "trigger_map": {
-        "columns": [
-          {"name":"__trigger_map_id", "type":"INTEGER", "constraints": "PRIMARY KEY"},
-          {"name":"__event_id", "type":"INTEGER", "constraints": ""},
-          {"name":"__trigger_id", "type":"INTEGER", "constraints": ""},
-        ],
-        "relationships": [{"event":"__event_id"}, {"trigger":"__trigger_id"}],
-        "static": False
-      },
-    }
-
-    REQUIRED_TABLES = set(BASE_SCHEMA) - set(("trigger_map",))
-    STATIC_SCHEMA = {k:v for k, v in BASE_SCHEMA.items() if v['static']}
-    
+    REQUIRED_TABLES = set(("data", "trigger", "event"))
 
     def __post_init__(self):
         """
@@ -129,7 +77,9 @@ class StillSuit:
         self.db, self.schema = self.connect(self.config, self.dbname)
         self.db.row_factory = sqlite3.Row
         self.default_cursor = self.db.cursor()
- 
+        sqlite3.register_adapter(np.int64, lambda val: int(val))
+        sqlite3.register_adapter(np.float32, lambda val: float(val))
+
     def __enter__(self):
         return self
 
@@ -145,13 +95,37 @@ class StillSuit:
         """
         self.db.commit()
 
-    def __insert_dict(self, t, d, cursor = None):
+    def to_file(self, filename: str):
+        """
+        Save in-memory database to file
+        """
+        self.flush()
+        self.db.execute(f"vacuum main into '{filename}'")
+
+    def __insert_dict(self, t, d, cursor=None, extra=None):
         cursor = cursor or self.default_cursor
-        sql = "INSERT INTO %s(%s) VALUES (%s);" % (t, ",".join(d), ",".join(["?"] * len(d)))
-        cursor.execute(sql, tuple(d.values()))
+        if isinstance(d, dict):
+            # dictionaries
+            columns = tuple(d.keys())
+            values = tuple(d.values())
+        else:
+            # numpy custom dtypes
+            columns = d.dtype.names
+            values = tuple(d)
+
+        if extra is not None:
+            columns += tuple(extra)
+            values += tuple(extra.values())
+
+        sql = "INSERT INTO %s(%s) VALUES (%s);" % (
+            t,
+            ",".join(columns),
+            ",".join(["?"] * (len(columns))),
+        )
+        cursor.execute(sql, values)
         return cursor
 
-    def insert_static(self, d, cursor = None):
+    def insert_static(self, d, cursor=None):
         """
         This is a method to insert list of dictionarys of static data, e.g.,
 
@@ -162,7 +136,46 @@ class StillSuit:
         # FIXME do any sort of sanity checking
         for t, td in d.items():
             self.__insert_dict(t, td, cursor)
-            
+
+    def insert_events(self, d):
+        """
+        M: number of events
+        N: number of ifos
+
+        Required format
+        {"data": [{...} x N],
+         "trigger": [[{...} x N] x M],
+         "event": [{...} x M],
+        }
+
+        NOTE: this method modifies the trigger and event dictionaries to add
+        references to internal keys.  If you don't want that behavior save a copy
+        before you insert or otherwise deal with it.
+        """
+        assert not (set(d) - set(("data", "trigger", "event")))
+        data = d["data"]
+        event = d["event"]
+        trigger = d["trigger"]
+
+        N = len(data)
+        M = len(event)
+
+        data_ids = [self.__insert_dict("data", data[n]).lastrowid for n in range(N)]
+
+        for m in range(M):
+            event_id = self.__insert_dict("event", event[m]).lastrowid
+            for n in range(N):
+                trig_dict = trigger[m][n]
+                if trig_dict is not None:
+                    trig_dict["__data_id"] = data_ids[n]
+                    trigger_id = self.__insert_dict(
+                        "trigger",
+                        trig_dict,
+                    ).lastrowid
+                    self.__insert_dict(
+                        "trigger_map",
+                        {"__event_id": event_id, "__trigger_id": trigger_id},
+                    )
 
     def insert_event(self, d):
         """
@@ -174,16 +187,21 @@ class StillSuit:
 
         Furthermore, data and trigger must have the same length and be 1:1.
 
-	NOTE: this method modifies the trigger and event dictionaries to add
+        NOTE: this method modifies the trigger and event dictionaries to add
         references to internal keys.  If you don't want that behavior save a copy
         before you insert or otherwise deal with it.
         """
         assert not (set(d) - set(("data", "trigger", "event")))
         event_id = self.__insert_dict("event", d["event"]).lastrowid
-        for n,r in enumerate(d["data"]):
-            d['trigger'][n]["__data_id"] = self.__insert_dict("data", r).lastrowid
-            self.__insert_dict("trigger_map", {"__event_id":event_id, "__trigger_id": self.__insert_dict("trigger", d['trigger'][n]).lastrowid})
-            
+        for n, r in enumerate(d["data"]):
+            data_id = self.__insert_dict("data", r).lastrowid
+            trigger_id = self.__insert_dict(
+                "trigger", d["trigger"][n], extra={"__data_id": data_id}
+            ).lastrowid
+            self.__insert_dict(
+                "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
+            )
+
     def get_events(self):
         """
         A generator to return a dictionary of all the information about an event
@@ -194,11 +212,23 @@ class StillSuit:
         cursor4 = self.db.cursor()
         for row in cursor1.execute("SELECT * FROM event;"):
             out = {"event": dict(row)}
-            out['simulation'] = dict(cursor2.execute("SELECT * FROM simulation WHERE __simulation_id == ?", (out['event']['__simulation_id'],)).fetchone())
-            out['trigger'] = [dict(x) for x in cursor3.execute("SELECT * FROM trigger JOIN trigger_map ON trigger.__trigger_id == trigger_map.__trigger_id WHERE trigger_map.__event_id == ?", (out['event']['__event_id'],))]
-            out['data'] = [
-                 dict(
-                      cursor4.execute("SELECT data.* FROM data JOIN trigger ON trigger.__data_id == data.__data_id WHERE trigger.__trigger_id == ?", (t['__trigger_id'],)).fetchone()) for t in out['trigger']]
+            # out['simulation'] = dict(cursor2.execute("SELECT * FROM simulation WHERE __simulation_id == ?", (out['event']['__simulation_id'],)).fetchone())
+            out["trigger"] = [
+                dict(x)
+                for x in cursor3.execute(
+                    "SELECT * FROM trigger JOIN trigger_map ON trigger.__trigger_id == trigger_map.__trigger_id WHERE trigger_map.__event_id == ?",
+                    (out["event"]["__event_id"],),
+                )
+            ]
+            out["data"] = [
+                dict(
+                    cursor4.execute(
+                        "SELECT data.* FROM data JOIN trigger ON trigger.__data_id == data.__data_id WHERE trigger.__trigger_id == ?",
+                        (t["__trigger_id"],),
+                    ).fetchone()
+                )
+                for t in out["trigger"]
+            ]
             yield out
 
     @classmethod
@@ -206,7 +236,12 @@ class StillSuit:
         """
         Return the current schema in the database
         """
-        return {n:s  for n, s in db.cursor().execute("SELECT name, sql FROM sqlite_master WHERE type='table';")}
+        return {
+            n: s
+            for n, s in db.cursor().execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='table';"
+            )
+        }
 
     @classmethod
     def load_schema_from_config(cls, config):
@@ -214,7 +249,7 @@ class StillSuit:
         Load the user schema from a config file, then
 
         1) Validate that the required tables are present
-        2) Add a new "trigger_map" table.  
+        2) Add a new "trigger_map" table.
         3) Merge the BASE SCHEMA (class defined special column names and relationships) into the user schema
 
         return the merged schema.
@@ -223,12 +258,8 @@ class StillSuit:
         with open(config) as f:
             user_schema = yaml.safe_load(f)
         assert not (cls.REQUIRED_TABLES - set(user_schema))
-        # put in a trigger_map table which is required but should not be provided by the user.
-        user_schema["trigger_map"] = {"columns":[]}
-        for t in cls.BASE_SCHEMA:
-            user_schema[t]['columns'] += cls.BASE_SCHEMA[t]['columns']
-            user_schema[t].setdefault('relationships',[]).extend(cls.BASE_SCHEMA[t]['relationships'])
-            for c in user_schema[t]['columns']:
+        for t in user_schema:
+            for c in user_schema[t]["columns"]:
                 if "constraints" not in c:
                     c["constraints"] = ""
         return user_schema
@@ -236,31 +267,33 @@ class StillSuit:
     @classmethod
     def connect(cls, config, dbname):
         """
-	This class method allows a user to connect to an sqlite database.  In
+        This class method allows a user to connect to an sqlite database.  In
         some ways, it is similar to the sqlite3.connect() function, but it adds schema
         validation and initializes an empty database.  It also returns the schema
         dictionary that was applied to the DB.
         """
+
         def init_tables(__schema, __db):
             def column(c):
-                return "%s %s %s" % (
-                    c['name'], 
-                    c['type'], 
-                    c['constraints']
-                )
-         
+                return "%s %s %s" % (c["name"], c["type"], c["constraints"])
+
             def foreign_keys(table, relationships):
-                x = ["FOREIGN KEY (%s) REFERENCES %s(%s)" % (c,t,c) for d in relationships for t,c in d.items()]
+                x = [
+                    "FOREIGN KEY (%s) REFERENCES %s(%s)" % (c, t, c)
+                    for d in relationships
+                    for t, c in d.items()
+                ]
                 return x
+
             for t in __schema:
-                fs = [column(c) for c in __schema[t]['columns']]
-                fs += foreign_keys(t, __schema[t]['relationships'])
+                fs = [column(c) for c in __schema[t]["columns"]]
+                fs += foreign_keys(t, __schema[t]["relationships"])
                 q = "CREATE TABLE IF NOT EXISTS %s (%s)" % (t, ", ".join(fs))
                 __db.cursor().execute(q)
-        
+
             __db.commit()
 
-        def new_db(_schema, _dbname = ":memory:"):
+        def new_db(_schema, _dbname=":memory:"):
             _db = sqlite3.connect(_dbname)
             init_tables(_schema, _db)
             return _db, _schema
@@ -271,11 +304,11 @@ class StillSuit:
             db_ref, _ = new_db(schema)
             db = sqlite3.connect(dbname)
             if cls.db_schema(db_ref) == cls.db_schema(db):
-                 db_ref.close()
-                 return db, schema
+                db_ref.close()
+                return db, schema
             else:
-                 db_ref.close()
-                 db.close()
-                 raise ValueError("Database schema does not match")
+                db_ref.close()
+                db.close()
+                raise ValueError("Database schema does not match")
         else:
             return new_db(schema, dbname)
