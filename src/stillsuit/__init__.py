@@ -77,6 +77,7 @@ class StillSuit:
         self.db, self.schema = self.connect(self.config, self.dbname)
         self.db.row_factory = sqlite3.Row
         self.default_cursor = self.db.cursor()
+        sqlite3.register_adapter(np.int32, lambda val: int(val))
         sqlite3.register_adapter(np.int64, lambda val: int(val))
         sqlite3.register_adapter(np.float32, lambda val: float(val))
 
@@ -129,13 +130,14 @@ class StillSuit:
         """
         This is a method to insert list of dictionarys of static data, e.g.,
 
-        d = [{"filter":{"col1":<value1>,...}}, {"filter":{"col1":<value2>,...}}]
+        d = {"filter": [{"col1":<value1>,...}, {"col1":<value2>,...}]}
         """
 
         cursor = cursor or self.default_cursor
         # FIXME do any sort of sanity checking
         for t, td in d.items():
-            self.__insert_dict(t, td, cursor)
+            for di in td:
+                self.__insert_dict(t, di, cursor)
 
     def insert_events(self, d):
         """
