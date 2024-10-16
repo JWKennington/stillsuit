@@ -25,11 +25,11 @@ class StillSuit:
         ---------       -------
        | trigger |     | event |
         ---------       -------
-           ^      \\       |
-           |       \\      V
-        ------     ===============
-       | data |   || trigger map || This table is automatically generated
-        ------     ===============
+               \\       |
+                \\      V
+           ===============
+          || trigger map || This table is automatically generated
+           ===============
 
     Users define their own column names in a yaml file called "config" that will be
     provided to this class to initialize it. It is required always since it also
@@ -45,11 +45,8 @@ class StillSuit:
     one. Events are actually a relationship between three tables 1) a trigger table
     holding measured parameters of one GW detector search; 2) an event table which
     holds data corresponding to the gravitational wave event defined a the
-    collection of one or more triggers and 3) a data table which is 1:1 with the
-    trigger table but defines data specific information.  It could be e.g., a time
-    depended estimate of data quality and/or detector sensitivity.  A fourth table
-    called "trigger_map" will be automatically made by this class to define the
-    relationships.
+    collection of one or more triggers.  A third table called "trigger_map" will be
+    automatically made by this class to define the relationships.
 
     NOTE: according to documentation:
     https://www.sqlite.org/lang_createtable.html#rowid, the primary keys defined in
@@ -68,7 +65,7 @@ class StillSuit:
     config: dict = None
     dbname: str = ":memory:"
 
-    REQUIRED_TABLES = set(("data", "trigger", "event"))
+    REQUIRED_TABLES = set(("trigger", "event"))
 
     def __post_init__(self):
         """
@@ -139,50 +136,10 @@ class StillSuit:
             for di in td:
                 self.__insert_dict(t, di, cursor)
 
-    def insert_events(self, d):
-        """
-        M: number of events
-        N: number of ifos
-
-        Required format
-        {"data": [{...} x N],
-         "trigger": [[{...} x N] x M],
-         "event": [{...} x M],
-        }
-
-        NOTE: this method modifies the trigger and event dictionaries to add
-        references to internal keys.  If you don't want that behavior save a copy
-        before you insert or otherwise deal with it.
-        """
-        assert not (set(d) - set(("data", "trigger", "event")))
-        data = d["data"]
-        event = d["event"]
-        trigger = d["trigger"]
-
-        N = len(data)
-        M = len(event)
-
-        data_ids = [self.__insert_dict("data", data[n]).lastrowid for n in range(N)]
-
-        for m in range(M):
-            event_id = self.__insert_dict("event", event[m]).lastrowid
-            for n in range(N):
-                trig_dict = trigger[m][n]
-                if trig_dict is not None:
-                    trig_dict["__data_id"] = data_ids[n]
-                    trigger_id = self.__insert_dict(
-                        "trigger",
-                        trig_dict,
-                    ).lastrowid
-                    self.__insert_dict(
-                        "trigger_map",
-                        {"__event_id": event_id, "__trigger_id": trigger_id},
-                    )
-
     def insert_event(self, d):
         """
         Required format
-        {"data": [{...}, ...],
+        {
          "trigger": [{...}, ...],
          "event": {...}
         }
@@ -193,16 +150,15 @@ class StillSuit:
         references to internal keys.  If you don't want that behavior save a copy
         before you insert or otherwise deal with it.
         """
-        assert not (set(d) - set(("data", "trigger", "event")))
+        assert not (set(d) - set(("trigger", "event")))
         event_id = self.__insert_dict("event", d["event"]).lastrowid
-        for n, r in enumerate(d["data"]):
-            data_id = self.__insert_dict("data", r).lastrowid
-            trigger_id = self.__insert_dict(
-                "trigger", d["trigger"][n], extra={"__data_id": data_id}
-            ).lastrowid
-            self.__insert_dict(
-                "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
-            )
+        for n, r in enumerate(d["trigger"]):
+            if r is not None:
+                trigger_id = self.__insert_dict(
+                    "trigger", r).lastrowid
+                self.__insert_dict(
+                    "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
+                )
 
     def get_events(self, ignore_automatic = False):
         """
@@ -218,7 +174,6 @@ class StillSuit:
         cursor4 = self.db.cursor()
         for row in cursor1.execute("SELECT * FROM event;"):
             out = {"event": dict(row)}
-            # out['simulation'] = dict(cursor2.execute("SELECT * FROM simulation WHERE __simulation_id == ?", (out['event']['__simulation_id'],)).fetchone())
             out["trigger"] = [
                 dict(x)
                 for x in cursor3.execute(
@@ -226,18 +181,8 @@ class StillSuit:
                     (out["event"]["__event_id"],),
                 )
             ]
-            out["data"] = [
-                dict(
-                    cursor4.execute(
-                        "SELECT data.* FROM data JOIN trigger ON trigger.__data_id == data.__data_id WHERE trigger.__trigger_id == ?",
-                        (t["__trigger_id"],),
-                    ).fetchone()
-                )
-                for t in out["trigger"]
-            ]
             if ignore_automatic:
                 out["event"] = del_automatic(out["event"])
-                out["data"] = [del_automatic(x) for x in out["data"]]
                 out["trigger"] = [del_automatic(x) for x in out["trigger"]]
             yield out
 
@@ -348,7 +293,6 @@ class StillSuit:
         self.db.cursor().execute("DELETE FROM event WHERE __event_id NOT IN (SELECT __event_id FROM event_ids_to_save)")
         self.db.cursor().execute("DELETE FROM trigger WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)")
         self.db.cursor().execute("DELETE FROM trigger_map WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)")
-        self.db.cursor().execute("DELETE FROM data WHERE __data_id NOT IN (SELECT __data_id FROM trigger)")
         self.db.cursor().execute("DROP TABLE event_ids_to_save")
         self.db.cursor().execute("DROP TABLE trigger_ids_to_delete")
         self.db.commit()
