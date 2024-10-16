@@ -204,10 +204,14 @@ class StillSuit:
                 "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
             )
 
-    def get_events(self):
+    def get_events(self, ignore_automatic = False):
         """
         A generator to return a dictionary of all the information about an event
         """
+        # FIXME
+        def del_automatic(d):
+           return {k: v for k, v in d.items() if not k.startswith("__")}
+
         cursor1 = self.db.cursor()
         cursor2 = self.db.cursor()
         cursor3 = self.db.cursor()
@@ -231,6 +235,10 @@ class StillSuit:
                 )
                 for t in out["trigger"]
             ]
+            if ignore_automatic:
+                out["event"] = del_automatic(out["event"])
+                out["data"] = [del_automatic(x) for x in out["data"]]
+                out["trigger"] = [del_automatic(x) for x in out["trigger"]]
             yield out
 
     @classmethod
@@ -314,3 +322,51 @@ class StillSuit:
                 raise ValueError("Database schema does not match")
         else:
             return new_db(schema, dbname)
+
+    @property
+    def static_tables_and_columns(self):
+        return {t: [c['name'] for c in v['columns']] for t,v in self.schema.items() if v['static']}
+
+    def __iadd__(self, other):
+        for table_name, column_names in self.static_tables_and_columns.items():
+            rows = select_data_from_db(other.db.cursor(), table_name)
+            insert_ignore(self.db.cursor(), table_name, rows, column_names)
+        for event in other.get_events(ignore_automatic=True):
+            self.insert_event(event)
+        self.db.commit()
+        return self
+
+    def cluster(self, win_in_sec = 1.0, column = "network_snr"):
+        """
+        Cluster the current database by events that maximize "column" within a fixed time window of "win_in_sec"
+        """
+        # Actually does the clustering
+        self.db.cursor().execute(f"CREATE TEMPORARY TABLE event_ids_to_save AS SELECT __event_id, floor(time*1e-9/{win_in_sec}) AS tid, max({column}) FROM event GROUP BY tid;")
+
+        # Delets all the stuff that doesn't survive clustering
+        self.db.cursor().execute(f"CREATE TEMPORARY TABLE trigger_ids_to_delete AS SELECT __trigger_id FROM trigger_map WHERE __event_id NOT IN (SELECT __event_id FROM event_ids_to_save)")
+        self.db.cursor().execute("DELETE FROM event WHERE __event_id NOT IN (SELECT __event_id FROM event_ids_to_save)")
+        self.db.cursor().execute("DELETE FROM trigger WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)")
+        self.db.cursor().execute("DELETE FROM trigger_map WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)")
+        self.db.cursor().execute("DELETE FROM data WHERE __data_id NOT IN (SELECT __data_id FROM trigger)")
+        self.db.cursor().execute("DROP TABLE event_ids_to_save")
+        self.db.cursor().execute("DROP TABLE trigger_ids_to_delete")
+        self.db.commit()
+        self.db.cursor().execute("VACUUM;")
+
+# Function to select data from the first database
+def select_data_from_db(cursor, table_name):
+    # Select all rows from the specified table
+    cursor.execute(f"SELECT * FROM {table_name}")
+    rows = cursor.fetchall()
+    return rows
+
+# Function to insert data into the second database
+def insert_ignore(cursor, table_name, rows, column_names):
+
+    # Prepare the SQL insert statement based on the column count
+    placeholders = ", ".join(["?"] * len(column_names))
+    insert_query = f"INSERT OR IGNORE INTO {table_name} ({', '.join(column_names)}) VALUES ({placeholders})"
+
+    # Insert each row into the second database
+    cursor.executemany(insert_query, rows)
