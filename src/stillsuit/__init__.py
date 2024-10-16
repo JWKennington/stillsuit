@@ -136,46 +136,6 @@ class StillSuit:
             for di in td:
                 self.__insert_dict(t, di, cursor)
 
-    def insert_events(self, d):
-        """
-        M: number of events
-        N: number of ifos
-
-        Required format
-        {"data": [{...} x N],
-         "trigger": [[{...} x N] x M],
-         "event": [{...} x M],
-        }
-
-        NOTE: this method modifies the trigger and event dictionaries to add
-        references to internal keys.  If you don't want that behavior save a copy
-        before you insert or otherwise deal with it.
-        """
-        assert not (set(d) - set(("data", "trigger", "event")))
-        data = d["data"]
-        event = d["event"]
-        trigger = d["trigger"]
-
-        N = len(data)
-        M = len(event)
-
-        data_ids = [self.__insert_dict("data", data[n]).lastrowid for n in range(N)]
-
-        for m in range(M):
-            event_id = self.__insert_dict("event", event[m]).lastrowid
-            for n in range(N):
-                trig_dict = trigger[m][n]
-                if trig_dict is not None:
-                    trig_dict["__data_id"] = data_ids[n]
-                    trigger_id = self.__insert_dict(
-                        "trigger",
-                        trig_dict,
-                    ).lastrowid
-                    self.__insert_dict(
-                        "trigger_map",
-                        {"__event_id": event_id, "__trigger_id": trigger_id},
-                    )
-
     def insert_event(self, d):
         """
         Required format
@@ -193,11 +153,12 @@ class StillSuit:
         assert not (set(d) - set(("trigger", "event")))
         event_id = self.__insert_dict("event", d["event"]).lastrowid
         for n, r in enumerate(d["trigger"]):
-            trigger_id = self.__insert_dict(
-                "trigger", r).lastrowid
-            self.__insert_dict(
-                "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
-            )
+            if r is not None:
+                trigger_id = self.__insert_dict(
+                    "trigger", r).lastrowid
+                self.__insert_dict(
+                    "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
+                )
 
     def get_events(self, ignore_automatic = False):
         """
