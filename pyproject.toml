@@ -22,6 +22,9 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 
+[project.scripts]
+stillsuit-merge-reduce = "stillsuit.bin.merge_reduce:main"
+
 [project.urls]
 Homepage = "https://git.ligo.org/greg/stillsuit"
 Issues = "https://git.ligo.org/greg/stillsuit/issues"
