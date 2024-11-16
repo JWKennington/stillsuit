@@ -76,7 +76,9 @@ class StillSuit:
         self.default_cursor = self.db.cursor()
         sqlite3.register_adapter(np.int32, lambda val: int(val))
         sqlite3.register_adapter(np.int64, lambda val: int(val))
+        sqlite3.register_adapter(np.float16, lambda val: float(val))
         sqlite3.register_adapter(np.float32, lambda val: float(val))
+        sqlite3.register_adapter(np.float64, lambda val: float(val))
 
     def __enter__(self):
         return self
