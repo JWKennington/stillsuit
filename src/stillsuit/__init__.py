@@ -153,6 +153,9 @@ class StillSuit:
         before you insert or otherwise deal with it.
         """
         assert not (set(d) - set(("trigger", "event")))
+        for inj in self.db.cursor().execute("SELECT _simulation_id FROM simulation WHERE abs(geocent_end_time - %s) < 1_000_000_000;" % d["event"]["time"]):
+            d["event"]["_simulation_id"] = dict(inj)["_simulation_id"]
+
         event_id = self.__insert_dict("event", d["event"]).lastrowid
         for n, r in enumerate(d["trigger"]):
             if r is not None:
