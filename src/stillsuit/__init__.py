@@ -17,8 +17,10 @@ def serialize(conn):
 def deserialize(conn, byte_stream):
     with tempfile.NamedTemporaryFile() as f:
         f.write(byte_stream)
+        f.flush()
         c = sqlite3.connect(f.name)
         c.backup(conn)
+        conn.commit()
         c.close()
 
 
