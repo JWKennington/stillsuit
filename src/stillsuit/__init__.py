@@ -1,8 +1,25 @@
 from dataclasses import dataclass
+import tempfile
+import gzip
 import sqlite3
 import yaml
 import os
 import numpy as np
+
+
+# FIXME These methods are implemented to support serialization in old versions of python that don't have the methods
+def serialize(conn):
+    with tempfile.NamedTemporaryFile() as f:
+        conn.execute(f"vacuum main into '{f.name}'")
+        return f.read()
+
+
+def deserialize(conn, byte_stream):
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(byte_stream)
+        c = sqlite3.connect(f.name)
+        c.backup(conn)
+        c.close()
 
 
 @dataclass
@@ -60,6 +77,8 @@ class StillSuit:
         A dictionary (just the output of yaml.load) defining the custom user schema
     dbname: str
         The database name. If it exists it will be loaded, if not it will be created.  Default ":memory:"
+    inplace:
+        Transform the database in place.  Incompatable with in memory databases or gzip database. Default: False
     """
 
     config: dict = None
@@ -72,9 +91,14 @@ class StillSuit:
         """
         Setup the database, row factory and schema
         """
-        if self.inplace and self.dbname == ":memory:":
+        if self.dbname != ":memory:" and not os.path.exists(self.dbname):
             raise ValueError(
-                "inplace is only supported if given an existing database name"
+                "If providing a dbname that isn't :membory: (the default), the DB must exist.  If you want to produce a new database use :memory: and then write the result to a file with the to_file(...) method"
+            )
+
+        if self.inplace and (self.dbname == ":memory:" or self.dbname.endswith(".gz")):
+            raise ValueError(
+                "inplace is only supported if given an existing database name that is not gzip compressed"
             )
         self.db, self.schema = self.connect(
             self.config, self.dbname, inplace=self.inplace
@@ -107,7 +131,15 @@ class StillSuit:
         Save in-memory database to file
         """
         self.flush()
-        self.db.execute(f"vacuum main into '{filename}'")
+        if filename.endswith(".gz"):
+            with open(filename, "wb") as f:
+                # FIXME work around old python versions
+                if hasattr(self.db, "serialize"):
+                    f.write(gzip.compress(self.db.serialize()))
+                else:
+                    f.write(gzip.compress(serialize(self.db)))
+        else:
+            self.db.execute(f"vacuum main into '{filename}'")
 
     def __insert_dict(self, t, d, cursor=None, extra=None):
         cursor = cursor or self.default_cursor
@@ -263,30 +295,40 @@ class StillSuit:
 
             __db.commit()
 
-        def new_db(_schema, _dbname=":memory:"):
-            _db = sqlite3.connect(_dbname)
+        def new_db(_schema):
+            _db = sqlite3.connect(":memory:")
             init_tables(_schema, _db)
             return _db, _schema
 
         schema = cls.load_schema_from_config(config)
 
-        if os.path.exists(dbname):
-            db_ref, _ = new_db(schema)
+        db_ref, _ = new_db(schema)
+        if dbname.endswith(".gz"):
+            with gzip.open(dbname, "rb") as f:
+                bites = f.read()
+            db = sqlite3.connect(":memory:")
+            # FIXME work around old python versions
+            if hasattr(db, "deserialize"):
+                db.deserialize(bites)
+            else:
+                deserialize(db, bites)
+        elif dbname == ":memory:":
+            return db_ref, schema
+        else:
             db = sqlite3.connect(dbname)
-            if cls.db_schema(db_ref) == cls.db_schema(db):
-                if not inplace:
-                    db.backup(db_ref)
-                    db.close()
-                    return db_ref, schema
-                else:
-                    db_ref.close()
-                    return db, schema
+
+        if cls.db_schema(db_ref) == cls.db_schema(db):
+            if not inplace:
+                db.backup(db_ref)
+                db.close()
+                return db_ref, schema
             else:
                 db_ref.close()
-                db.close()
-                raise ValueError("Database schema does not match")
+                return db, schema
         else:
-            return new_db(schema, dbname)
+            db_ref.close()
+            db.close()
+            raise ValueError("Database schema does not match")
 
     @property
     def static_tables_and_columns(self):
