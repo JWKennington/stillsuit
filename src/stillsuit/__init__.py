@@ -64,6 +64,7 @@ class StillSuit:
 
     config: dict = None
     dbname: str = ":memory:"
+    inplace: bool = False
 
     REQUIRED_TABLES = set(("trigger", "event"))
 
@@ -71,7 +72,13 @@ class StillSuit:
         """
         Setup the database, row factory and schema
         """
-        self.db, self.schema = self.connect(self.config, self.dbname)
+        if self.inplace and self.dbname == ":memory:":
+            raise ValueError(
+                "inplace is only supported if given an existing database name"
+            )
+        self.db, self.schema = self.connect(
+            self.config, self.dbname, inplace=self.inplace
+        )
         self.db.row_factory = sqlite3.Row
         self.default_cursor = self.db.cursor()
         sqlite3.register_adapter(np.int32, lambda val: int(val))
@@ -153,25 +160,28 @@ class StillSuit:
         before you insert or otherwise deal with it.
         """
         assert not (set(d) - set(("trigger", "event")))
-        for inj in self.db.cursor().execute("SELECT _simulation_id FROM simulation WHERE abs(geocent_end_time - %s) < 1_000_000_000;" % d["event"]["time"]):
+        for inj in self.db.cursor().execute(
+            "SELECT _simulation_id FROM simulation WHERE abs(geocent_end_time - %s) < 1_000_000_000;"
+            % d["event"]["time"]
+        ):
             d["event"]["_simulation_id"] = dict(inj)["_simulation_id"]
 
         event_id = self.__insert_dict("event", d["event"]).lastrowid
         for n, r in enumerate(d["trigger"]):
             if r is not None:
-                trigger_id = self.__insert_dict(
-                    "trigger", r).lastrowid
+                trigger_id = self.__insert_dict("trigger", r).lastrowid
                 self.__insert_dict(
                     "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
                 )
 
-    def get_events(self, ignore_automatic = False):
+    def get_events(self, ignore_automatic=False):
         """
         A generator to return a dictionary of all the information about an event
         """
+
         # FIXME
         def del_automatic(d):
-           return {k: v for k, v in d.items() if not k.startswith("__")}
+            return {k: v for k, v in d.items() if not k.startswith("__")}
 
         cursor1 = self.db.cursor()
         cursor2 = self.db.cursor()
@@ -225,7 +235,7 @@ class StillSuit:
         return user_schema
 
     @classmethod
-    def connect(cls, config, dbname):
+    def connect(cls, config, dbname, inplace=False):
         """
         This class method allows a user to connect to an sqlite database.  In
         some ways, it is similar to the sqlite3.connect() function, but it adds schema
@@ -264,8 +274,13 @@ class StillSuit:
             db_ref, _ = new_db(schema)
             db = sqlite3.connect(dbname)
             if cls.db_schema(db_ref) == cls.db_schema(db):
-                db_ref.close()
-                return db, schema
+                if not inplace:
+                    db.backup(db_ref)
+                    db.close()
+                    return db_ref, schema
+                else:
+                    db_ref.close()
+                    return db, schema
             else:
                 db_ref.close()
                 db.close()
@@ -275,7 +290,11 @@ class StillSuit:
 
     @property
     def static_tables_and_columns(self):
-        return {t: [c['name'] for c in v['columns']] for t,v in self.schema.items() if v['static']}
+        return {
+            t: [c["name"] for c in v["columns"]]
+            for t, v in self.schema.items()
+            if v["static"]
+        }
 
     def __iadd__(self, other):
         for table_name, column_names in self.static_tables_and_columns.items():
@@ -286,22 +305,33 @@ class StillSuit:
         self.db.commit()
         return self
 
-    def cluster(self, win_in_sec = 1.0, column = "network_snr"):
+    def cluster(self, win_in_sec=1.0, column="network_snr"):
         """
         Cluster the current database by events that maximize "column" within a fixed time window of "win_in_sec"
         """
         # Actually does the clustering
-        self.db.cursor().execute(f"CREATE TEMPORARY TABLE event_ids_to_save AS SELECT __event_id, floor(time*1e-9/{win_in_sec}) AS tid, max({column}) FROM event GROUP BY tid;")
+        self.db.cursor().execute(
+            f"CREATE TEMPORARY TABLE event_ids_to_save AS SELECT __event_id, floor(time*1e-9/{win_in_sec}) AS tid, max({column}) FROM event GROUP BY tid;"
+        )
 
         # Delets all the stuff that doesn't survive clustering
-        self.db.cursor().execute(f"CREATE TEMPORARY TABLE trigger_ids_to_delete AS SELECT __trigger_id FROM trigger_map WHERE __event_id NOT IN (SELECT __event_id FROM event_ids_to_save)")
-        self.db.cursor().execute("DELETE FROM event WHERE __event_id NOT IN (SELECT __event_id FROM event_ids_to_save)")
-        self.db.cursor().execute("DELETE FROM trigger WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)")
-        self.db.cursor().execute("DELETE FROM trigger_map WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)")
+        self.db.cursor().execute(
+            f"CREATE TEMPORARY TABLE trigger_ids_to_delete AS SELECT __trigger_id FROM trigger_map WHERE __event_id NOT IN (SELECT __event_id FROM event_ids_to_save)"
+        )
+        self.db.cursor().execute(
+            "DELETE FROM event WHERE __event_id NOT IN (SELECT __event_id FROM event_ids_to_save)"
+        )
+        self.db.cursor().execute(
+            "DELETE FROM trigger WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)"
+        )
+        self.db.cursor().execute(
+            "DELETE FROM trigger_map WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)"
+        )
         self.db.cursor().execute("DROP TABLE event_ids_to_save")
         self.db.cursor().execute("DROP TABLE trigger_ids_to_delete")
         self.db.commit()
         self.db.cursor().execute("VACUUM;")
+
 
 # Function to select data from the first database
 def select_data_from_db(cursor, table_name):
@@ -309,6 +339,7 @@ def select_data_from_db(cursor, table_name):
     cursor.execute(f"SELECT * FROM {table_name}")
     rows = cursor.fetchall()
     return rows
+
 
 # Function to insert data into the second database
 def insert_ignore(cursor, table_name, rows, column_names):
