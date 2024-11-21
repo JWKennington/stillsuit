@@ -208,7 +208,7 @@ class StillSuit:
                     "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
                 )
 
-    def get_events(self, ignore_automatic=False):
+    def get_events(self, ignore_automatic=False, simulation=False):
         """
         A generator to return a dictionary of all the information about an event
         """
@@ -221,7 +221,12 @@ class StillSuit:
         cursor2 = self.db.cursor()
         cursor3 = self.db.cursor()
         cursor4 = self.db.cursor()
-        for row in cursor1.execute("SELECT * FROM event;"):
+        query = (
+            "SELECT * FROM event;"
+            if not simulation
+            else "SELECT * FROM event WHERE _simulation_id IS NOT NULL;"
+        )
+        for row in cursor1.execute(query):
             out = {"event": dict(row)}
             out["trigger"] = [
                 dict(x)
@@ -230,10 +235,29 @@ class StillSuit:
                     (out["event"]["__event_id"],),
                 )
             ]
+            if simulation:
+                out["simulation"] = dict(
+                    cursor2.execute(
+                        "SELECT * FROM simulation WHERE simulation._simulation_id == ?",
+                        (out["event"]["_simulation_id"],),
+                    ).fetchone()
+                )
             if ignore_automatic:
                 out["event"] = del_automatic(out["event"])
                 out["trigger"] = [del_automatic(x) for x in out["trigger"]]
             yield out
+
+    def get_missed_found(self, ignore_automatic=False):
+        found = {
+            x["event"]["_simulation_id"]: x
+            for x in self.get_events(ignore_automatic=ignore_automatic, simulation=True)
+        }
+        missed = [
+            dict(row)
+            for row in self.db.cursor().execute("SELECT * FROM simulation")
+            if dict(row)["_simulation_id"] not in found
+        ]
+        return missed, list(found.values())
 
     @classmethod
     def db_schema(cls, db):
