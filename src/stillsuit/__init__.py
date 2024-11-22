@@ -259,6 +259,15 @@ class StillSuit:
         ]
         return missed, list(found.values())
 
+    def get_segments(self, name=None):
+        if "segment" not in self.schema:
+            raise ValueError("segment table not found")
+        segments = {}
+        for row in self.db.cursor().execute("SELECT * FROM segment WHERE name = ?", (name,)):
+            row = dict(row)
+            segments.setdefault(row['ifo'], []).append((row['start_time'], row['end_time']))
+        return segments
+
     @classmethod
     def db_schema(cls, db):
         """
