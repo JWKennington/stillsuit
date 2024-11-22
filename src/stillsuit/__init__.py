@@ -247,10 +247,11 @@ class StillSuit:
                 out["trigger"] = [del_automatic(x) for x in out["trigger"]]
             yield out
 
-    def get_missed_found(self, ignore_automatic=False):
+    def get_missed_found(self, selection_func=lambda x: True, ignore_automatic=False):
         found = {
             x["event"]["_simulation_id"]: x
             for x in self.get_events(ignore_automatic=ignore_automatic, simulation=True)
+            if selection_func(x)
         }
         missed = [
             dict(row)
@@ -263,9 +264,13 @@ class StillSuit:
         if "segment" not in self.schema:
             raise ValueError("segment table not found")
         segments = {}
-        for row in self.db.cursor().execute("SELECT * FROM segment WHERE name = ?", (name,)):
+        for row in self.db.cursor().execute(
+            "SELECT * FROM segment WHERE name = ?", (name,)
+        ):
             row = dict(row)
-            segments.setdefault(row['ifo'], []).append((row['start_time'], row['end_time']))
+            segments.setdefault(row["ifo"], []).append(
+                (row["start_time"], row["end_time"])
+            )
         return segments
 
     @classmethod
