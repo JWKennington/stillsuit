@@ -195,7 +195,7 @@ class StillSuit:
         """
         assert not (set(d) - set(("trigger", "event")))
         for inj in self.db.cursor().execute(
-            "SELECT _simulation_id FROM simulation WHERE abs(geocent_end_time - %s) < 1_000_000_000;"
+            "SELECT _simulation_id FROM simulation WHERE abs(geocent_end_time - %s) < 1e9;"
             % d["event"]["time"]
         ):
             d["event"]["_simulation_id"] = dict(inj)["_simulation_id"]
