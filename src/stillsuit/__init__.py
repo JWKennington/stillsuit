@@ -254,24 +254,11 @@ class StillSuit:
             if selection_func(x)
         }
         missed = [
-            dict(row)
+            {"simulation": dict(row)}
             for row in self.db.cursor().execute("SELECT * FROM simulation")
             if dict(row)["_simulation_id"] not in found
         ]
         return missed, list(found.values())
-
-    def get_segments(self, name=None):
-        if "segment" not in self.schema:
-            raise ValueError("segment table not found")
-        segments = {}
-        for row in self.db.cursor().execute(
-            "SELECT * FROM segment WHERE name = ?", (name,)
-        ):
-            row = dict(row)
-            segments.setdefault(row["ifo"], []).append(
-                (row["start_time"], row["end_time"])
-            )
-        return segments
 
     @classmethod
     def db_schema(cls, db):
