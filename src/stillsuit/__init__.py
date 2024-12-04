@@ -107,6 +107,7 @@ class StillSuit:
         )
         self.db.row_factory = sqlite3.Row
         self.default_cursor = self.db.cursor()
+        self.index()
         sqlite3.register_adapter(np.int32, lambda val: int(val))
         sqlite3.register_adapter(np.int64, lambda val: int(val))
         sqlite3.register_adapter(np.float16, lambda val: float(val))
@@ -121,6 +122,15 @@ class StillSuit:
         Make sure the DB is committed if exiting
         """
         self.flush()
+
+    def index(self):
+        for k, v in self.schema.items():
+            if "indices" in v:
+                for name, cols in v["indices"].items():
+                    cols = ",".join(cols)
+                    self.default_cursor.execute(
+                        f"CREATE INDEX IF NOT EXISTS {name} ON {k} ({cols});"
+                    )
 
     def flush(self):
         """
