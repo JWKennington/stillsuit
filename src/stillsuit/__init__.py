@@ -189,7 +189,7 @@ class StillSuit:
             for di in td:
                 self.__insert_dict(t, di, cursor)
 
-    def insert_event(self, d):
+    def insert_event(self, d, ignore_sim=False):
         """
         Required format
         {
@@ -204,11 +204,12 @@ class StillSuit:
         before you insert or otherwise deal with it.
         """
         assert not (set(d) - set(("trigger", "event")))
-        for inj in self.db.cursor().execute(
-            "SELECT _simulation_id FROM simulation WHERE abs(geocent_end_time - %s) < 1e9;"
-            % d["event"]["time"]
-        ):
-            d["event"]["_simulation_id"] = dict(inj)["_simulation_id"]
+        if not ignore_sim:
+            for inj in self.db.cursor().execute(
+                "SELECT _simulation_id FROM simulation WHERE abs(geocent_end_time - %s) < 1e9;"
+                % d["event"]["time"]
+            ):
+                d["event"]["_simulation_id"] = dict(inj)["_simulation_id"]
 
         event_id = self.__insert_dict("event", d["event"]).lastrowid
         for n, r in enumerate(d["trigger"]):
@@ -380,7 +381,10 @@ class StillSuit:
             rows = select_data_from_db(other.db.cursor(), table_name)
             insert_ignore(self.db.cursor(), table_name, rows, column_names)
         for event in other.get_events(ignore_automatic=True):
-            self.insert_event(event)
+            # injection assignment will not be done on the fly here because it
+            # is slow. Since injection ids are supposed to be global, this is
+            # fine. And if this isn't fine, you have bigger problems
+            self.insert_event(event, ignore_sim=True)
         self.db.commit()
         return self
 
