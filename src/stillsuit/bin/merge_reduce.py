@@ -25,12 +25,13 @@ def main():
     
     outdb = stillsuit.StillSuit(config=args.config_schema)
     
-    for db in args.dbs[0]:
-        if args.verbose:
-            print (f"merging {db} into {args.db_to_insert_into}...")
-        db = stillsuit.StillSuit(config=args.config_schema, dbname=db)
-        outdb += db
-        outdb.cluster(win_in_sec=args.clustering_window, column=args.clustering_column)
+    for db_sublist in args.dbs:
+        for db in db_sublist:
+            if args.verbose:
+                print (f"merging {db} into {args.db_to_insert_into}...")
+            db = stillsuit.StillSuit(config=args.config_schema, dbname=db)
+            outdb += db
+            outdb.cluster(win_in_sec=args.clustering_window, column=args.clustering_column)
     
     outdb.to_file(args.db_to_insert_into)
 
