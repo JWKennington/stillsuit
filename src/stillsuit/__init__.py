@@ -155,10 +155,6 @@ class StillSuit:
 
     def __insert_dict(self, t, d, cursor=None, extra=None, ignore_cols=None):
         cursor = cursor or self.default_cursor
-        if ignore_cols:
-            for c in ignore_cols:
-                if c in d:
-                    d.pop(c)
 
         if isinstance(d, dict):
             # dictionaries
@@ -172,6 +168,10 @@ class StillSuit:
         if extra is not None:
             columns += tuple(extra)
             values += tuple(extra.values())
+
+        if ignore_cols:
+            columns = tuple(c for c in columns if c not in ignore_cols)
+            values = tuple(v for c, v in zip(columns, values) if c not in ignore_cols)
 
         sql = "INSERT INTO %s(%s) VALUES (%s);" % (
             t,
