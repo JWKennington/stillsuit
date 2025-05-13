@@ -153,8 +153,13 @@ class StillSuit:
         else:
             self.db.execute(f"vacuum main into '{filename}'")
 
-    def __insert_dict(self, t, d, cursor=None, extra=None):
+    def __insert_dict(self, t, d, cursor=None, extra=None, ignore_cols=None):
         cursor = cursor or self.default_cursor
+        if ignore_cols:
+            for c in ignore_cols:
+                if c in d:
+                    d.pop(c)
+
         if isinstance(d, dict):
             # dictionaries
             columns = tuple(d.keys())
@@ -189,7 +194,7 @@ class StillSuit:
             for di in td:
                 self.__insert_dict(t, di, cursor)
 
-    def insert_event(self, d, ignore_sim=False):
+    def insert_event(self, d, ignore_sim=False, ignore_cols=None):
         """
         Required format
         {
@@ -211,10 +216,20 @@ class StillSuit:
             ):
                 d["event"]["_simulation_id"] = dict(inj)["_simulation_id"]
 
-        event_id = self.__insert_dict("event", d["event"]).lastrowid
+        ignore_cols_event = None
+        ignore_cols_trigger = None
+        if ignore_cols:
+            if "event" in ignore_cols:
+                ignore_cols_event = ignore_cols["event"]
+            if "trigger" in ignore_cols:
+                ignore_cols_trigger = ignore_cols["trigger"]
+
+        event_id = self.__insert_dict("event", d["event"], ignore_cols_event).lastrowid
         for n, r in enumerate(d["trigger"]):
             if r is not None:
-                trigger_id = self.__insert_dict("trigger", r).lastrowid
+                trigger_id = self.__insert_dict(
+                    "trigger", r, ignore_cols_trigger
+                ).lastrowid
                 self.__insert_dict(
                     "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
                 )
