@@ -224,11 +224,11 @@ class StillSuit:
             if "trigger" in ignore_cols:
                 ignore_cols_trigger = ignore_cols["trigger"]
 
-        event_id = self.__insert_dict("event", d["event"], ignore_cols_event).lastrowid
+        event_id = self.__insert_dict("event", d["event"], ignore_cols=ignore_cols_event).lastrowid
         for n, r in enumerate(d["trigger"]):
             if r is not None:
                 trigger_id = self.__insert_dict(
-                    "trigger", r, ignore_cols_trigger
+                    "trigger", r, ignore_cols=ignore_cols_trigger
                 ).lastrowid
                 self.__insert_dict(
                     "trigger_map", {"__event_id": event_id, "__trigger_id": trigger_id}
