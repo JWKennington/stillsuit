@@ -170,8 +170,8 @@ class StillSuit:
             values += tuple(extra.values())
 
         if ignore_cols:
-            columns = tuple(c for c in columns if c not in ignore_cols)
             values = tuple(v for c, v in zip(columns, values) if c not in ignore_cols)
+            columns = tuple(c for c in columns if c not in ignore_cols)
 
         sql = "INSERT INTO %s(%s) VALUES (%s);" % (
             t,
@@ -409,7 +409,7 @@ class StillSuit:
         """
         # Actually does the clustering
         self.db.cursor().execute(
-            f"CREATE TEMPORARY TABLE event_ids_to_save AS SELECT __event_id, floor(time*1e-9/{win_in_sec}) AS tid, max({column}) FROM event GROUP BY tid;"
+            f"CREATE TEMPORARY TABLE event_ids_to_save AS SELECT __event_id, cast(time*1e-9/{win_in_sec} as int) AS tid, max({column}) FROM event GROUP BY tid;"
         )
 
         # Delets all the stuff that doesn't survive clustering
