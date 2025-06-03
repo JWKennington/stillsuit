@@ -430,6 +430,54 @@ class StillSuit:
         self.db.commit()
         self.db.cursor().execute("VACUUM;")
 
+    def cluster_final(self, win_in_sec=1.0, column="network_snr"):
+        """
+        Final round of clustering.
+        """
+        # FIXME: Is there a smarter way?
+        event_ids_to_delete = []
+        previous_row = None
+        for row in self.db.cursor().execute(f"SELECT __event_id, time*1e-9 as timesec, {column} FROM event ORDER BY time;"):
+            time = dict(row)["timesec"]
+            event_id = dict(row)["__event_id"]
+            if previous_row is None:
+                previous_row = row
+                continue
+            elif time - dict(previous_row)["timesec"] < win_in_sec:
+                if dict(row)[f"{column}"] > dict(previous_row)[f"{column}"]:
+                    event_ids_to_delete.append(dict(previous_row)["__event_id"])
+                    previous_row = row
+                else:
+                    event_ids_to_delete.append(dict(row)["__event_id"])
+            else:
+                previous_row = row
+
+        if not event_ids_to_delete:
+            return
+
+        self.db.cursor().execute("CREATE TEMPORARY TABLE event_ids_to_delete (event_id INTEGER);")
+        for event_id in event_ids_to_delete:
+            self.db.cursor().execute("INSERT INTO event_ids_to_delete(event_id) VALUES (%s);" % event_id)
+
+        # Delets all the stuff that doesn't survive clustering
+        placeholders = ', '.join('?' for _ in event_ids_to_delete)
+        self.db.cursor().execute(
+            f"CREATE TEMPORARY TABLE trigger_ids_to_delete AS SELECT __trigger_id FROM trigger_map WHERE __event_id IN (SELECT event_id FROM event_ids_to_delete)"
+        )
+        self.db.cursor().execute(
+            f"DELETE FROM event WHERE __event_id IN (SELECT event_id FROM event_ids_to_delete)"
+        )
+        self.db.cursor().execute(
+            "DELETE FROM trigger WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)"
+        )
+        self.db.cursor().execute(
+            "DELETE FROM trigger_map WHERE __trigger_id IN (SELECT __trigger_id FROM trigger_ids_to_delete)"
+        )
+        self.db.cursor().execute("DROP TABLE event_ids_to_delete")
+        self.db.cursor().execute("DROP TABLE trigger_ids_to_delete")
+        self.db.commit()
+        self.db.cursor().execute("VACUUM;")
+
 
 # Function to select data from the first database
 def select_data_from_db(cursor, table_name):
