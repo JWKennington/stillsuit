@@ -12,6 +12,7 @@ def parse_command_line():
     parser.add_argument('-w', '--clustering-window', help="clustering window in seconds", type=float)
     parser.add_argument('-d', '--db-to-insert-into', help="the database to insert into. should not exist")
     parser.add_argument('-v', '--verbose', help="be verbose", action="store_true")
+    parser.add_argument('--final-round', help="Do a final round of clustering to handle time boundaries", action="store_true")
     parser.add_argument('--dbs', action="append", nargs="+")
     args = parser.parse_args()
 
@@ -32,7 +33,10 @@ def main():
             db = stillsuit.StillSuit(config=args.config_schema, dbname=db)
             outdb += db
             outdb.cluster(win_in_sec=args.clustering_window, column=args.clustering_column)
-    
+
+    if args.final_round:
+        outdb.cluster_final(win_in_sec=args.clustering_window, column=args.clustering_column)
+
     outdb.to_file(args.db_to_insert_into)
 
 if __name__ == "__main__":
