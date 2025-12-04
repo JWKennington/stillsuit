@@ -25,6 +25,13 @@ classifiers = [
 [project.scripts]
 stillsuit-merge-reduce = "stillsuit.bin.merge_reduce:main"
 
+[project.optional-dependencies]
+docs = [
+    "mkdocs",
+    "mkdocs-material",
+    "mkdocstrings[python]",
+]
+
 [project.urls]
 Homepage = "https://git.ligo.org/greg/stillsuit"
 Issues = "https://git.ligo.org/greg/stillsuit/issues"
