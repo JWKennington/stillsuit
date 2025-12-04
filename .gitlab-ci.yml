@@ -1,0 +1,8 @@
+include:
+  - component: git.ligo.org/computing/gitlab/components/mkdocs/build@1
+    inputs:
+      project_dir: "."
+      requirements: ".[docs]"
+  - component: git.ligo.org/computing/gitlab/components/mkdocs/pages@1
+    inputs:
+      pages_when: "default"
