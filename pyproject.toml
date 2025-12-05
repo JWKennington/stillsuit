@@ -24,6 +24,7 @@ classifiers = [
 
 [project.scripts]
 stillsuit-merge-reduce = "stillsuit.bin.merge_reduce:main"
+stillsuit-show = "stillsuit.bin.show:main"
 
 [project.optional-dependencies]
 docs = [

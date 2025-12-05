@@ -83,19 +83,25 @@ class StillSuit:
         Transform the database in place.  Incompatable with in memory databases or gzip database. Default: False
     """
 
-    config: dict = None
+    config: str = None
     dbname: str = ":memory:"
     inplace: bool = False
 
     REQUIRED_TABLES = set(("trigger", "event"))
+    METADATA_TABLE = "_stillsuit_metadata"
 
     def __post_init__(self):
         """
         Setup the database, row factory and schema
         """
+        if self.config is None and self.dbname == ":memory:":
+            raise ValueError(
+                "config is required when creating a new in-memory database"
+            )
+
         if self.dbname != ":memory:" and not os.path.exists(self.dbname):
             raise ValueError(
-                "If providing a dbname that isn't :membory: (the default), the DB must exist.  If you want to produce a new database use :memory: and then write the result to a file with the to_file(...) method"
+                "If providing a dbname that isn't :memory: (the default), the DB must exist.  If you want to produce a new database use :memory: and then write the result to a file with the to_file(...) method"
             )
 
         if self.inplace and (self.dbname == ":memory:" or self.dbname.endswith(".gz")):
@@ -312,6 +318,13 @@ class StillSuit:
         """
         with open(config) as f:
             user_schema = yaml.safe_load(f)
+        return cls._process_schema(user_schema)
+
+    @classmethod
+    def _process_schema(cls, user_schema):
+        """
+        Process and validate a schema dictionary.
+        """
         assert not (cls.REQUIRED_TABLES - set(user_schema))
         for t in user_schema:
             for c in user_schema[t]["columns"]:
@@ -320,12 +333,49 @@ class StillSuit:
         return user_schema
 
     @classmethod
+    def _save_schema_to_db(cls, db, config_path):
+        """
+        Save the schema YAML to the database metadata table.
+        """
+        with open(config_path) as f:
+            schema_yaml = f.read()
+        db.cursor().execute(
+            f"CREATE TABLE IF NOT EXISTS {cls.METADATA_TABLE} (key TEXT PRIMARY KEY, value TEXT)"
+        )
+        db.cursor().execute(
+            f"INSERT OR REPLACE INTO {cls.METADATA_TABLE} (key, value) VALUES (?, ?)",
+            ("schema_yaml", schema_yaml)
+        )
+        db.commit()
+
+    @classmethod
+    def _load_schema_from_db(cls, db):
+        """
+        Load the schema from the database metadata table.
+        Returns the schema dict or None if not found.
+        """
+        try:
+            result = db.cursor().execute(
+                f"SELECT value FROM {cls.METADATA_TABLE} WHERE key = ?",
+                ("schema_yaml",)
+            ).fetchone()
+            if result:
+                user_schema = yaml.safe_load(result[0])
+                return cls._process_schema(user_schema)
+        except sqlite3.OperationalError:
+            pass
+        return None
+
+    @classmethod
     def connect(cls, config, dbname, inplace=False):
         """
         This class method allows a user to connect to an sqlite database.  In
         some ways, it is similar to the sqlite3.connect() function, but it adds schema
         validation and initializes an empty database.  It also returns the schema
         dictionary that was applied to the DB.
+
+        If config is None and dbname points to an existing database, the schema
+        will be loaded from the database's metadata table.
         """
 
         def init_tables(__schema, __db):
@@ -348,14 +398,47 @@ class StillSuit:
 
             __db.commit()
 
-        def new_db(_schema):
+        def new_db(_schema, _config_path=None):
             _db = sqlite3.connect(":memory:")
             init_tables(_schema, _db)
+            # Save schema to metadata table if we have the config path
+            if _config_path:
+                cls._save_schema_to_db(_db, _config_path)
             return _db, _schema
 
+        # If no config provided, try to load from existing database
+        if config is None:
+            if dbname.endswith(".gz"):
+                with gzip.open(dbname, "rb") as f:
+                    bites = f.read()
+                db = sqlite3.connect(":memory:")
+                if hasattr(db, "deserialize"):
+                    db.deserialize(bites)
+                else:
+                    deserialize(db, bites)
+            else:
+                db = sqlite3.connect(dbname)
+
+            schema = cls._load_schema_from_db(db)
+            if schema is None:
+                db.close()
+                raise ValueError(
+                    "No config provided and database does not contain embedded schema. "
+                    "Please provide a config file or use a database created with a newer version of stillsuit."
+                )
+
+            if not inplace:
+                db_mem = sqlite3.connect(":memory:")
+                db.backup(db_mem)
+                db.close()
+                return db_mem, schema
+            else:
+                return db, schema
+
+        # Config provided - load schema from file
         schema = cls.load_schema_from_config(config)
 
-        db_ref, _ = new_db(schema)
+        db_ref, _ = new_db(schema, config)
         if dbname.endswith(".gz"):
             with gzip.open(dbname, "rb") as f:
                 bites = f.read()
@@ -370,13 +453,20 @@ class StillSuit:
         else:
             db = sqlite3.connect(dbname)
 
-        if cls.db_schema(db_ref) == cls.db_schema(db):
+        # Compare schemas (excluding metadata table)
+        db_ref_schema = {k: v for k, v in cls.db_schema(db_ref).items() if k != cls.METADATA_TABLE}
+        db_schema = {k: v for k, v in cls.db_schema(db).items() if k != cls.METADATA_TABLE}
+
+        if db_ref_schema == db_schema:
             if not inplace:
                 db.backup(db_ref)
                 db.close()
                 return db_ref, schema
             else:
                 db_ref.close()
+                # Save schema to existing db if not already there
+                if cls._load_schema_from_db(db) is None:
+                    cls._save_schema_to_db(db, config)
                 return db, schema
         else:
             db_ref.close()
