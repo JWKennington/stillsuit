@@ -19,7 +19,7 @@ filter:
     - {name: "mass1", type: REAL}
     - {name: "mass2", type: REAL}
     - {name: "chi", type: REAL}
-    - {name: "approximant", type: TEXT}
+    - {name: "approximant", type: TEXT, display: False}
   relationships: []
   static: True
 

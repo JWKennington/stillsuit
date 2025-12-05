@@ -1,5 +1,9 @@
 # Stillsuit
 
+<p align="center">
+  <img src="assets/logo.png" alt="Stillsuit Logo" width="180">
+</p>
+
 A Python package for managing gravitational wave detection analysis results using SQLite databases.
 
 ## Overview

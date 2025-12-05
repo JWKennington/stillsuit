@@ -3,6 +3,7 @@ site_name: Stillsuit Documentation
 nav:
   - Home: index.md
   - Tutorial: tutorial.md
+  - CLI Reference: cli.md
   - API Reference: api.md
 
 plugins:
@@ -19,9 +20,15 @@ plugins:
 
 theme:
   name: material
+  logo: assets/logo.png
+  favicon: assets/logo.png
   features:
     - content.code.copy
     - content.code.annotate
+
+extra_css:
+  - assets/css/stillsuit.css
+  - assets/css/mkdocstrings-custom.css
 
 markdown_extensions:
   - pymdownx.highlight:
